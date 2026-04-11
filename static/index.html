@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ДанИИл — Тепловизор энергоаудита</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:     #0d0f14;
+    --panel:  #161920;
+    --border: #252830;
+    --accent: #00bfff;
+    --warm:   #ff6b35;
+    --cold:   #4fc3f7;
+    --text:   #e0e6f0;
+    --muted:  #6b7280;
+    --ok:     #22c55e;
+    --warn:   #f59e0b;
+    --bad:    #ef4444;
+  }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 13px; }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    padding: 10px 20px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .logo { font-size: 18px; font-weight: 700; letter-spacing: 1px; color: var(--accent); }
+  .logo span { color: var(--text); font-weight: 400; font-size: 13px; margin-left: 10px; }
+  .status-row { display: flex; gap: 16px; align-items: center; }
+  .status-dot { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); transition: background .3s; }
+  .dot.ok   { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad  { background: var(--bad); }
+  #server-time { color: var(--muted); font-size: 11px; }
+
+  .main {
+    display: grid;
+    grid-template-columns: 520px 1fr;
+    gap: 12px; padding: 12px;
+  }
+  @media(max-width:900px){ .main { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .panel-title { font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+
+  /* Heatmap */
+  #heatmap-wrap { position: relative; width: 100%; cursor: crosshair; }
+  #heatmap { width: 100%; height: auto; display: block; border-radius: 4px; image-rendering: pixelated; }
+
+  /* Pixel tooltip */
+  #pixel-tip {
+    position: fixed; display: none; pointer-events: none; z-index: 99;
+    background: rgba(0,0,0,.85); border: 1px solid var(--accent);
+    border-radius: 6px; padding: 6px 10px; font-size: 12px; line-height: 1.7;
+    white-space: nowrap;
+  }
+  #pixel-tip .tip-t { color: var(--warm); font-weight: 700; }
+  #pixel-tip .tip-d { color: var(--cold); font-weight: 700; }
+  #pixel-tip .tip-xy { color: var(--muted); font-size: 11px; }
+
+  /* Crosshair dot on canvas */
+  #crosshair {
+    position: absolute; display: none; pointer-events: none;
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid white; transform: translate(-50%, -50%);
+    box-shadow: 0 0 4px rgba(0,0,0,.8);
+  }
+
+  /* Colorbar */
+  #colorbar-wrap { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  #colorbar { flex: 1; height: 12px; border-radius: 3px; }
+  .cbar-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  #cbar-min { color: var(--cold); } #cbar-max { color: var(--warm); }
+
+  /* Metrics */
+  .metrics-grid { display: grid; grid-template-columns: repeat(2,1fr); gap: 8px; }
+  .metric-card { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+  .metric-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .metric-value { font-size: 22px; font-weight: 700; margin: 2px 0; line-height: 1; }
+  .metric-unit { font-size: 11px; color: var(--muted); }
+  .metric-value.accent { color: var(--accent); }
+  .metric-value.warm   { color: var(--warm); }
+
+  /* Sensors */
+  .sensors-row { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; }
+  @media(max-width:700px){ .sensors-row { grid-template-columns: repeat(2,1fr); } }
+  .sensor-chip { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+  .sensor-chip .s-label { font-size: 10px; color: var(--muted); }
+  .sensor-chip .s-val   { font-size: 16px; font-weight: 600; }
+
+  /* Chart */
+  .chart-wrap { position: relative; width: 100%; height: 200px; }
+  canvas.chart { width: 100% !important; height: 100% !important; }
+
+  /* Buttons */
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button {
+    padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); cursor: pointer;
+    font-size: 12px; font-weight: 500; transition: all .15s;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.active { background: var(--accent); color: #000; border-color: var(--accent); }
+  button.snap-btn { border-color: var(--ok); color: var(--ok); }
+  button.snap-btn:hover { background: var(--ok); color: #000; }
+  button.danger { border-color: var(--bad); color: var(--bad); }
+  button.danger:hover { background: var(--bad); color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+
+  /* History table */
+  .table-wrap { overflow-x: auto; max-height: 200px; overflow-y: auto; grid-column: 1/-1; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  thead th {
+    position: sticky; top: 0; background: var(--panel);
+    color: var(--muted); text-align: left; padding: 6px 8px;
+    font-weight: 600; letter-spacing: .5px; border-bottom: 1px solid var(--border);
+  }
+  tbody tr { border-bottom: 1px solid #1e2028; }
+  tbody tr:hover { background: #1c1f28; }
+  tbody td { padding: 5px 8px; }
+  .good { color: var(--ok); } .mid { color: var(--warn); } .bad2 { color: var(--bad); }
+
+  /* ---- Snapshot panel ---- */
+  #snap-panel {
+    grid-column: 1/-1;
+    display: none;
+  }
+  .snap-grid { display: flex; flex-wrap: wrap; gap: 12px; }
+  .snap-card {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; width: 260px; cursor: pointer; transition: border-color .2s;
+  }
+  .snap-card:hover { border-color: var(--accent); }
+  .snap-card.active-snap { border-color: var(--ok); }
+  .snap-card img { width: 100%; display: block; image-rendering: pixelated; }
+  .snap-card .snap-meta {
+    padding: 8px 10px; font-size: 11px; line-height: 1.7; color: var(--muted);
+  }
+  .snap-card .snap-meta b { color: var(--text); }
+
+  /* Snapshot viewer */
+  #snap-viewer { display: none; margin-top: 12px; }
+  #snap-viewer-wrap { position: relative; display: inline-block; cursor: crosshair; }
+  #snap-img { max-width: 100%; image-rendering: pixelated; border-radius: 4px; }
+  #snap-crosshair {
+    position: absolute; display: none; pointer-events: none;
+    width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid white; transform: translate(-50%,-50%);
+    box-shadow: 0 0 4px rgba(0,0,0,.8);
+  }
+  #snap-info {
+    margin-top: 8px; display: flex; gap: 16px; flex-wrap: wrap;
+  }
+  .snap-stat {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 14px; font-size: 12px; line-height: 1.8;
+  }
+  .snap-stat b { color: var(--accent); font-size: 15px; }
+  #snap-dl-row { margin-top: 8px; display: flex; gap: 8px; }
+  a.dl-btn {
+    padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent);
+    color: var(--accent); text-decoration: none; font-size: 12px;
+    transition: all .15s;
+  }
+  a.dl-btn:hover { background: var(--accent); color: #000; }
+
+  .right-col { display: flex; flex-direction: column; gap: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <span class="logo">ДанИИл</span>
+    <span class="logo"><span>Тепловизор энергоаудита зданий</span></span>
+  </div>
+  <div class="status-row">
+    <div class="status-dot"><div class="dot" id="dot-cam"></div><span id="lbl-cam">камера</span></div>
+    <div class="status-dot"><div class="dot" id="dot-tof"></div><span>TOF</span></div>
+    <div class="status-dot"><div class="dot" id="dot-bme"></div><span>BME280</span></div>
+    <div class="status-dot"><div class="dot" id="dot-auto"></div><span id="lbl-auto">авто выкл</span></div>
+    <div id="server-time">--:--:--</div>
+  </div>
+</header>
+
+<!-- Global pixel tooltip -->
+<div id="pixel-tip">
+  <div class="tip-xy" id="tip-xy">px (0, 0)</div>
+  <div>T: <span class="tip-t" id="tip-t">--</span> °C</div>
+  <div>dist: <span class="tip-d" id="tip-d">--</span> мм</div>
+</div>
+
+<div class="main">
+
+  <!-- Left: live heatmap -->
+  <div class="panel" style="grid-row: 1/4;">
+    <div class="panel-title">Тепловая карта (Ironbow) — наведи для T + dist</div>
+    <div id="heatmap-wrap">
+      <canvas id="heatmap" width="256" height="192"></canvas>
+      <div id="crosshair"></div>
+    </div>
+    <div id="colorbar-wrap">
+      <span class="cbar-label" id="cbar-min">--°C</span>
+      <canvas id="colorbar" width="200" height="12"></canvas>
+      <span class="cbar-label" id="cbar-max">--°C</span>
+    </div>
+
+    <div class="panel-title" style="margin-top:14px">Датчики</div>
+    <div class="sensors-row" style="grid-template-columns:repeat(2,1fr)">
+      <div class="sensor-chip"><span class="s-label">Воздух (mock)</span><span class="s-val" id="s-air">--°C</span></div>
+      <div class="sensor-chip"><span class="s-label">Расстояние (TOF)</span><span class="s-val" id="s-dist">-- м</span></div>
+      <div class="sensor-chip" style="grid-column:span 2">
+        <span class="s-label">Уличная температура сейчас (для R/U и отчёта)</span>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+          <input id="t-outdoor-input" type="number" step="1" value="-10" style="width:70px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:4px 8px;font-size:14px">
+          <span style="color:var(--muted)">°C</span>
+          <button onclick="setOutdoorTemp()" style="padding:4px 10px;font-size:12px">Применить</button>
+          <span id="t-outdoor-status" style="color:var(--muted);font-size:11px"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button onclick="doMeasure()">Измерить</button>
+      <button id="btn-auto" onclick="toggleAuto()">Авто вкл</button>
+      <button class="snap-btn" id="btn-snap" onclick="doSnapshot()">Снимок</button>
+      <button onclick="clearHistory()" class="danger">Очистить историю</button>
+      <button onclick="clearSnapshots()" class="danger">Удалить снимки</button>
+    </div>
+  </div>
+
+  <!-- Right top: metrics + chart -->
+  <div class="panel right-col">
+    <div class="panel-title">Термические показатели</div>
+    <div class="metrics-grid">
+      <div class="metric-card">
+        <div class="metric-label">U-value</div>
+        <div class="metric-value accent" id="m-u">--</div>
+        <div class="metric-unit">Вт/м²К</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">R-value</div>
+        <div class="metric-value accent" id="m-r">--</div>
+        <div class="metric-unit">м²К/Вт</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Тепловой поток</div>
+        <div class="metric-value warm" id="m-q">--</div>
+        <div class="metric-unit">Вт/м²</div>
+      </div>
+      <div class="metric-card" style="border-color:#f59e0b33">
+        <div class="metric-label">Теплопотери сцены</div>
+        <div class="metric-value" id="m-loss" style="color:var(--warn)">--</div>
+        <div class="metric-unit">Вт (<span id="m-area">--</span> м²)</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Кадр</div>
+        <div class="metric-value" id="m-frame" style="color:var(--muted)">--</div>
+        <div class="metric-unit" id="m-ts">--</div>
+      </div>
+    </div>
+    <div class="panel-title" style="margin-top:14px">T °C / U×10 Вт/м²К — история</div>
+    <div class="chart-wrap"><canvas id="chart" class="chart"></canvas></div>
+  </div>
+
+  <!-- History table -->
+  <div class="panel table-wrap" style="grid-column:1/-1; padding:0;">
+    <table>
+      <thead><tr>
+        <th>Время</th><th>Кадр</th><th>Центр °C</th><th>Мин °C</th>
+        <th>Макс °C</th><th>U Вт/м²К</th><th>R м²К/Вт</th>
+        <th>q Вт/м²</th><th>Dist мм</th><th>T воздух</th><th>RH %</th>
+      </tr></thead>
+      <tbody id="hist-body"></tbody>
+    </table>
+  </div>
+
+  <!-- Snapshot panel -->
+  <div class="panel" id="snap-panel">
+    <div class="panel-title">Сохранённые снимки</div>
+    <div class="snap-grid" id="snap-grid"></div>
+
+    <!-- Snapshot viewer with hover -->
+    <div id="snap-viewer">
+      <div class="panel-title" style="margin-top:14px" id="snap-viewer-title">Снимок</div>
+      <div id="snap-viewer-wrap">
+        <img id="snap-img" src="" alt="snapshot">
+        <div id="snap-crosshair"></div>
+      </div>
+      <div id="snap-info">
+        <div class="snap-stat">
+          T мин/макс/центр<br>
+          <b id="sv-tmin">--</b> / <b id="sv-tmax">--</b> / <b id="sv-tcen">--</b> °C
+        </div>
+        <div class="snap-stat">
+          Дистанция (центр)<br>
+          <b id="sv-dist">--</b> мм
+        </div>
+        <div class="snap-stat">
+          Воздух / RH / P<br>
+          <b id="sv-air">--</b>°C / <b id="sv-hum">--</b>% / <b id="sv-pres">--</b> hPa
+        </div>
+        <div class="snap-stat" id="sv-pixel-box" style="display:none">
+          Пиксель <span id="sv-px-xy" style="color:var(--muted)"></span><br>
+          T: <b id="sv-px-t" style="color:var(--warm)">--</b> °C &nbsp;
+          dist: <b id="sv-px-d" style="color:var(--cold)">--</b> мм
+        </div>
+      </div>
+      <div id="snap-dl-row">
+        <a class="dl-btn" id="snap-dl-npz" href="#" download>Скачать NPZ</a>
+        <a class="dl-btn" id="snap-dl-png" href="#" download>Скачать PNG</a>
+        <button class="snap-btn" id="btn-report" onclick="openReport()" style="padding:6px 14px;font-size:12px">Отчёт</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ================================================================
+// Ironbow LUT
+// ================================================================
+const IRONBOW = (function(){
+  const stops = [
+    [0,    [0,0,0]],    [0.06,[16,0,50]],  [0.14,[48,0,100]],
+    [0.25,[100,0,120]], [0.38,[155,0,80]],  [0.50,[195,30,0]],
+    [0.62,[220,80,0]],  [0.74,[245,140,0]], [0.86,[255,210,30]],
+    [0.94,[255,240,130]],[1.0,[255,255,255]],
+  ];
+  const lut = new Uint8Array(256*3);
+  for(let i=0;i<256;i++){
+    const t=i/255;
+    let lo=stops[0],hi=stops[stops.length-1];
+    for(let s=0;s<stops.length-1;s++){
+      if(t>=stops[s][0]&&t<=stops[s+1][0]){lo=stops[s];hi=stops[s+1];break;}
+    }
+    const span=hi[0]-lo[0], f=span<1e-9?0:(t-lo[0])/span;
+    lut[i*3]  =Math.round(lo[1][0]+f*(hi[1][0]-lo[1][0]));
+    lut[i*3+1]=Math.round(lo[1][1]+f*(hi[1][1]-lo[1][1]));
+    lut[i*3+2]=Math.round(lo[1][2]+f*(hi[1][2]-lo[1][2]));
+  }
+  return lut;
+})();
+
+// ================================================================
+// Heatmap canvas
+// ================================================================
+const heatCanvas = document.getElementById('heatmap');
+const heatCtx    = heatCanvas.getContext('2d');
+const imgData    = heatCtx.createImageData(256,192);
+
+// renderHeatmap: flat can be float temps (needs min/max) or uint8 YUV-Y (0-255 direct)
+function renderHeatmap(flat, minT, maxT, isYuv){
+  const d = imgData.data;
+  if(isYuv){
+    // YUV Y-channel: 0=coldest, 255=hottest (camera-processed, full contrast)
+    for(let i=0;i<flat.length;i++){
+      const idx = flat[i] & 0xFF;
+      d[i*4]=IRONBOW[idx*3]; d[i*4+1]=IRONBOW[idx*3+1];
+      d[i*4+2]=IRONBOW[idx*3+2]; d[i*4+3]=255;
+    }
+  } else {
+    const range=maxT-minT||1;
+    for(let i=0;i<flat.length;i++){
+      const idx=Math.min(255,Math.max(0,Math.round((flat[i]-minT)/range*255)));
+      d[i*4]=IRONBOW[idx*3]; d[i*4+1]=IRONBOW[idx*3+1];
+      d[i*4+2]=IRONBOW[idx*3+2]; d[i*4+3]=255;
+    }
+  }
+  heatCtx.putImageData(imgData,0,0);
+}
+
+// Colorbar
+(function(){
+  const cb=document.getElementById('colorbar'), ctx=cb.getContext('2d');
+  for(let i=0;i<200;i++){
+    const idx=Math.round(i/200*255);
+    ctx.fillStyle=`rgb(${IRONBOW[idx*3]},${IRONBOW[idx*3+1]},${IRONBOW[idx*3+2]})`;
+    ctx.fillRect(i,0,1,12);
+  }
+})();
+
+// ================================================================
+// Per-pixel distance computation (flat wall model)
+// ================================================================
+const HFOV = 25 * Math.PI / 180;
+const VFOV = 19 * Math.PI / 180;
+let _lastDistForDist = -9999;
+let currentDistFlat  = null;
+let currentFrameFlat = null;
+
+function ensureDistFlat(centerMm) {
+  if (Math.abs(centerMm - _lastDistForDist) < 5) return; // no recalc if <5mm change
+  _lastDistForDist = centerMm;
+  const arr = new Float32Array(256*192);
+  for (let y = 0; y < 192; y++) {
+    const tY = (y/191 - 0.5) * VFOV;
+    const cosY = Math.cos(tY);
+    for (let x = 0; x < 256; x++) {
+      const tX = (x/255 - 0.5) * HFOV;
+      arr[y*256+x] = centerMm / (Math.cos(tX) * cosY);
+    }
+  }
+  currentDistFlat = arr;
+}
+
+// ================================================================
+// Live heatmap hover tooltip
+// ================================================================
+const pixelTip   = document.getElementById('pixel-tip');
+const crosshair  = document.getElementById('crosshair');
+const heatWrap   = document.getElementById('heatmap-wrap');
+
+heatCanvas.addEventListener('mousemove', (e) => {
+  if (!currentFrameFlat) return;
+  const rect  = heatCanvas.getBoundingClientRect();
+  const px    = Math.floor((e.clientX - rect.left)  / rect.width  * 256);
+  const py    = Math.floor((e.clientY - rect.top)   / rect.height * 192);
+  if (px < 0 || px >= 256 || py < 0 || py >= 192) return;
+
+  const idx  = py * 256 + px;
+  const temp = currentFrameFlat[idx];
+  const dist = currentDistFlat ? Math.round(currentDistFlat[idx]) : null;
+
+  // Tooltip
+  document.getElementById('tip-xy').textContent = `px (${px}, ${py})`;
+  document.getElementById('tip-t').textContent  = temp.toFixed(2);
+  document.getElementById('tip-d').textContent  = dist !== null ? dist : '--';
+  pixelTip.style.display = 'block';
+  pixelTip.style.left    = (e.clientX + 16) + 'px';
+  pixelTip.style.top     = (e.clientY - 10) + 'px';
+
+  // Crosshair
+  const cx = (e.clientX - rect.left) / rect.width  * 100;
+  const cy = (e.clientY - rect.top)  / rect.height * 100;
+  crosshair.style.display = 'block';
+  crosshair.style.left    = cx + '%';
+  crosshair.style.top     = cy + '%';
+});
+
+heatCanvas.addEventListener('mouseleave', () => {
+  pixelTip.style.display  = 'none';
+  crosshair.style.display = 'none';
+});
+
+// Keep tooltip inside viewport
+document.addEventListener('scroll', () => { pixelTip.style.display = 'none'; });
+
+// ================================================================
+// Minimal canvas chart
+// ================================================================
+const chartCanvas = document.getElementById('chart');
+const chartCtx    = chartCanvas.getContext('2d');
+const MAX_PTS = 80;
+const cData = { labels:[], temp:[], u10:[] };
+
+function resizeChart(){
+  chartCanvas.width  = chartCanvas.parentElement.clientWidth;
+  chartCanvas.height = chartCanvas.parentElement.clientHeight;
+  drawChart();
+}
+
+function drawChart(){
+  const w=chartCanvas.width, h=chartCanvas.height;
+  const P={top:20,right:20,bottom:28,left:42};
+  const iw=w-P.left-P.right, ih=h-P.top-P.bottom;
+  chartCtx.clearRect(0,0,w,h);
+  chartCtx.fillStyle='#0d0f14'; chartCtx.fillRect(0,0,w,h);
+  if(cData.temp.length<2){
+    chartCtx.fillStyle='#4b5563'; chartCtx.font='12px sans-serif';
+    chartCtx.textAlign='center'; chartCtx.fillText('Нет данных',w/2,h/2); return;
+  }
+  const all=[...cData.temp,...cData.u10];
+  const minV=Math.min(...all)-1, maxV=Math.max(...all)+1, rng=maxV-minV||1;
+  const n=cData.temp.length;
+  const tx=i=>P.left+(i/(n-1))*iw, ty=v=>P.top+ih-((v-minV)/rng)*ih;
+  chartCtx.strokeStyle='#1e2028'; chartCtx.lineWidth=1;
+  for(let t=0;t<=4;t++){
+    const y=P.top+(t/4)*ih;
+    chartCtx.beginPath(); chartCtx.moveTo(P.left,y); chartCtx.lineTo(w-P.right,y); chartCtx.stroke();
+    chartCtx.fillStyle='#6b7280'; chartCtx.font='9px sans-serif'; chartCtx.textAlign='right';
+    chartCtx.fillText((maxV-(t/4)*rng).toFixed(1), P.left-4, y+3);
+  }
+  [[cData.temp,'#4fc3f7'],[cData.u10,'#ff6b35']].forEach(([arr,col],ai)=>{
+    chartCtx.strokeStyle=col; chartCtx.lineWidth=2;
+    if(ai===1) chartCtx.setLineDash([4,3]);
+    chartCtx.beginPath();
+    arr.forEach((v,i)=>{ i===0?chartCtx.moveTo(tx(i),ty(v)):chartCtx.lineTo(tx(i),ty(v)); });
+    chartCtx.stroke(); chartCtx.setLineDash([]);
+  });
+  chartCtx.font='10px sans-serif'; chartCtx.textAlign='left';
+  chartCtx.fillStyle='#4fc3f7'; chartCtx.fillText('— T °C', P.left+4, P.top+10);
+  chartCtx.fillStyle='#ff6b35'; chartCtx.fillText('-- U×10', P.left+80, P.top+10);
+  if(cData.labels.length){
+    chartCtx.fillStyle='#6b7280'; chartCtx.font='9px sans-serif'; chartCtx.textAlign='center';
+    const step=Math.ceil(n/6);
+    for(let i=0;i<n;i+=step) chartCtx.fillText(cData.labels[i]||'', tx(i), h-P.bottom+12);
+  }
+}
+
+function pushChart(ts,temp,u){
+  cData.labels.push(ts?ts.substring(11,19):'');
+  cData.temp.push(temp); cData.u10.push((u||0)*10);
+  if(cData.labels.length>MAX_PTS){ cData.labels.shift(); cData.temp.shift(); cData.u10.shift(); }
+  drawChart();
+}
+
+// ================================================================
+// Snapshot viewer hover
+// ================================================================
+let snapTempFlat = null;
+let snapDistFlat = null;
+const snapImg       = document.getElementById('snap-img');
+const snapCrosshair = document.getElementById('snap-crosshair');
+const svPixelBox    = document.getElementById('sv-pixel-box');
+
+function bindSnapHover(){
+  snapImg.addEventListener('mousemove', (e) => {
+    if(!snapTempFlat) return;
+    const rect = snapImg.getBoundingClientRect();
+    // snap preview is 2x (512×384) but arrays are 256×192
+    const px = Math.floor((e.clientX-rect.left)/rect.width  * 256);
+    const py = Math.floor((e.clientY-rect.top) /rect.height * 192);
+    if(px<0||px>=256||py<0||py>=192) return;
+    const idx  = py*256+px;
+    const temp = snapTempFlat[idx];
+    const dist = snapDistFlat ? Math.round(snapDistFlat[idx]) : null;
+
+    document.getElementById('sv-px-xy').textContent = `(${px}, ${py})`;
+    document.getElementById('sv-px-t').textContent  = temp.toFixed(2);
+    document.getElementById('sv-px-d').textContent  = dist !== null ? dist : '--';
+    svPixelBox.style.display = 'flex';
+
+    const cx = (e.clientX-rect.left)/rect.width  * 100;
+    const cy = (e.clientY-rect.top) /rect.height * 100;
+    snapCrosshair.style.display='block';
+    snapCrosshair.style.left=cx+'%'; snapCrosshair.style.top=cy+'%';
+
+    // Also show global tooltip
+    document.getElementById('tip-xy').textContent = `px (${px}, ${py})`;
+    document.getElementById('tip-t').textContent  = temp.toFixed(2);
+    document.getElementById('tip-d').textContent  = dist !== null ? dist : '--';
+    pixelTip.style.display='block';
+    pixelTip.style.left=(e.clientX+16)+'px'; pixelTip.style.top=(e.clientY-10)+'px';
+  });
+  snapImg.addEventListener('mouseleave',()=>{
+    snapCrosshair.style.display='none'; pixelTip.style.display='none';
+  });
+}
+
+function showSnapshot(snap){
+  const viewer = document.getElementById('snap-viewer');
+  viewer.style.display = 'block';
+  const m = snap.meta || {};
+
+  snapImg.src = snap.preview_b64
+    ? 'data:image/png;base64,' + snap.preview_b64
+    : snap.png_url;
+
+  document.getElementById('snap-viewer-title').textContent =
+    'Снимок: ' + (snap.name||'').replace('snapshot_','');
+
+  document.getElementById('sv-tmin').textContent = fmt(m.temp_min);
+  document.getElementById('sv-tmax').textContent = fmt(m.temp_max);
+  document.getElementById('sv-tcen').textContent = fmt(m.temp_center);
+  document.getElementById('sv-dist').textContent = m.center_dist_mm || '--';
+  document.getElementById('sv-air').textContent  = fmt(m.air_temp_c);
+  document.getElementById('sv-hum').textContent  = fmt(m.humidity_pct);
+  document.getElementById('sv-pres').textContent = fmt(m.pressure_hpa);
+  document.getElementById('snap-dl-npz').href    = snap.npz_url;
+  document.getElementById('snap-dl-png').href    = snap.png_url || '#';
+  document.getElementById('btn-report').dataset.snapName = snap.name || '';
+
+  // Load per-pixel arrays
+  if(snap.temp_flat){
+    snapTempFlat = new Float32Array(snap.temp_flat);
+  }
+  if(snap.dist_flat){
+    snapDistFlat = new Float32Array(snap.dist_flat);
+  }
+  svPixelBox.style.display = 'none';
+  snapCrosshair.style.display = 'none';
+}
+
+function openReport(){
+  const btn = document.getElementById('btn-report');
+  const name = btn && btn.dataset.snapName;
+  if(!name){ alert('Сначала откройте снимок'); return; }
+  window.open('/report/' + name, '_blank');
+}
+
+// ================================================================
+// History table
+// ================================================================
+let historyRows = [];
+
+function renderTable(){
+  const rows = historyRows.slice(-50).reverse();
+  document.getElementById('hist-body').innerHTML = rows.map(r=>{
+    const u=r.u_value, uC=u==null?'':u<0.5?'good':u<1.2?'mid':'bad2';
+    const d=r.distance_mm>0?r.distance_mm:'--';
+    return `<tr>
+      <td>${(r.timestamp||'').substring(11,19)}</td>
+      <td>${r.frame||'--'}</td>
+      <td>${fmt(r.center_temp)}</td>
+      <td class="cold">${fmt(r.min_temp)}</td>
+      <td class="warm">${fmt(r.max_temp)}</td>
+      <td class="${uC}">${fmt(r.u_value)}</td>
+      <td>${fmt(r.r_value)}</td>
+      <td>${fmt(r.heat_flux_wm2)}</td>
+      <td>${d}</td>
+      <td>${fmt(r.air_temp_c)}</td>
+      <td>${fmt(r.humidity_pct)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function fmt(v){ if(v===null||v===undefined||isNaN(v))return'--'; return Number(v).toFixed(2); }
+
+// ================================================================
+// API
+// ================================================================
+let autoOn = false;
+
+async function apiFetch(url, opts){
+  try{
+    if(!opts||!opts.method||opts.method==='GET')
+      url+=(url.includes('?')?'&':'?')+'_='+Date.now();
+    const r=await fetch(url,{cache:'no-store',...opts});
+    if(!r.ok) throw new Error(r.statusText);
+    return await r.json();
+  }catch(e){ console.warn(url,e.message); return null; }
+}
+
+function updateMetrics(data){
+  if(!data) return;
+  document.getElementById('m-u').textContent     = fmt(data.u_value);
+  document.getElementById('m-r').textContent     = fmt(data.r_value);
+  document.getElementById('m-q').textContent     = fmt(data.heat_flux_wm2);
+  document.getElementById('m-loss').textContent  = data.heat_loss_w !== undefined ? fmt(data.heat_loss_w) : '--';
+  document.getElementById('m-area').textContent  = data.area_m2 !== undefined ? fmt(data.area_m2) : '--';
+  document.getElementById('m-frame').textContent = data.frame||'--';
+  document.getElementById('m-ts').textContent    = (data.timestamp||'').substring(11,19);
+  document.getElementById('cbar-min').textContent= fmt(data.min_temp)+'°C';
+  document.getElementById('cbar-max').textContent= fmt(data.max_temp)+'°C';
+  if(data.sensors||data.air_temp_c!==undefined){
+    const s=data.sensors||data;
+    document.getElementById('s-air').textContent =(s.air_temp_c!==undefined?fmt(s.air_temp_c):fmt(data.air_temp_c))+'°C';
+    const humEl=document.getElementById('s-hum'); if(humEl) humEl.textContent=(s.humidity_pct!==undefined?fmt(s.humidity_pct):fmt(data.humidity_pct))+'%';
+    const presEl=document.getElementById('s-pres'); if(presEl) presEl.textContent=(s.pressure_hpa!==undefined?fmt(s.pressure_hpa):fmt(data.pressure_hpa))+' hPa';
+    const d=s.distance_mm!==undefined?s.distance_mm:data.distance_mm;
+    document.getElementById('s-dist').textContent=(d&&d>0)?(d/1000).toFixed(2)+' м':'--';
+  }
+  if(data.frame_flat && data.frame_flat.length===256*192){
+    currentFrameFlat = data.frame_flat;
+    if(data.distance_mm>0) ensureDistFlat(data.distance_mm);
+    // Prefer YUV Y-channel (camera-processed thermal image) when available.
+    // Normalize to full ironbow range regardless of actual min/max.
+    if(data.yuv_flat && data.yuv_flat.length===256*192){
+      const yuv = data.yuv_flat;
+      let ymin=255, ymax=0;
+      for(let i=0;i<yuv.length;i++){ if(yuv[i]<ymin)ymin=yuv[i]; if(yuv[i]>ymax)ymax=yuv[i]; }
+      renderHeatmap(yuv, ymin, ymax, false);
+    } else {
+      renderHeatmap(data.frame_flat, data.min_temp, data.max_temp, false);
+    }
+  }
+}
+
+async function doMeasure(){
+  const data=await apiFetch('/measure');
+  if(!data||data.error) return;
+  updateMetrics(data);
+  pushChart(data.timestamp, data.mean_temp, data.u_value);
+  historyRows.push(data); renderTable();
+}
+
+async function pollLive(){
+  const data=await apiFetch('/measure');
+  if(!data||data.error) return;
+  updateMetrics(data);
+  pushChart(data.timestamp, data.mean_temp, data.u_value);
+}
+
+async function pollStatus(){
+  const st=await apiFetch('/status');
+  if(!st) return;
+  document.getElementById('dot-cam').className = st.camera_ready?'dot ok':'dot warn';
+  document.getElementById('lbl-cam').textContent = st.camera_ready?`камера #${st.frame_count}`:'камера (ожидание)';
+  document.getElementById('dot-tof').className  = st.tof_available?'dot ok':'dot bad';
+  document.getElementById('dot-bme').className  = 'dot ok';
+  autoOn=st.auto_running;
+  document.getElementById('dot-auto').className  = autoOn?'dot ok':'dot';
+  document.getElementById('lbl-auto').textContent = autoOn?`авто (${st.auto_interval_s}с)`:'авто выкл';
+  document.getElementById('btn-auto').className  = autoOn?'active':'';
+  document.getElementById('btn-auto').textContent= autoOn?'Авто выкл':'Авто вкл';
+  document.getElementById('server-time').textContent=(st.server_time||'').substring(11,19);
+  if(st.sensors){
+    const s=st.sensors;
+    document.getElementById('s-air').textContent =fmt(s.air_temp_c)+'°C';
+    const humEl2=document.getElementById('s-hum'); if(humEl2) humEl2.textContent=fmt(s.humidity_pct)+'%';
+    const presEl2=document.getElementById('s-pres'); if(presEl2) presEl2.textContent=fmt(s.pressure_hpa)+' hPa';
+    const d=s.distance_mm;
+    document.getElementById('s-dist').textContent=(d&&d>0)?(d/1000).toFixed(2)+' м':'--';
+    if(d>0) ensureDistFlat(d);
+  }
+}
+
+// ----------------------------------------------------------------
+// Snapshot
+// ----------------------------------------------------------------
+async function doSnapshot(){
+  const btn=document.getElementById('btn-snap');
+  btn.disabled=true; btn.textContent='Сохраняю...';
+  const data=await apiFetch('/snapshot',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  btn.disabled=false; btn.textContent='Снимок';
+  if(!data||data.error){ alert('Ошибка: '+(data?.error||'нет данных')); return; }
+  document.getElementById('snap-panel').style.display='block';
+  showSnapshot(data);
+  refreshSnapList();
+}
+
+async function refreshSnapList(){
+  const list=await apiFetch('/snapshots');
+  if(!list) return;
+  const grid=document.getElementById('snap-grid');
+  grid.innerHTML=list.map(s=>{
+    const m=s.meta||{};
+    const ts=(m.timestamp||s.name||'').substring(0,19).replace('T',' ');
+    return `<div class="snap-card" onclick="loadSnap('${s.name}')">
+      <img src="${s.png_url}?_=${Date.now()}" alt="snap" loading="lazy">
+      <div class="snap-meta">
+        <b>${ts}</b><br>
+        T: ${fmt(m.temp_min)}..${fmt(m.temp_max)} °C<br>
+        dist: ${m.center_dist_mm||'--'} мм &nbsp;
+        U≈${m.temp_mean!==undefined?fmt(calcU(m.temp_mean,m.air_temp_c||0)):'--'} Вт/м²К
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function calcU(tSurf, tOut){ const q=(20-tSurf)/0.13; return Math.max(0,q/(20-tOut+30)).toFixed(2); }
+
+async function loadSnap(name){
+  const data=await apiFetch(`/snapshots/${name}_meta.json`);
+  if(!data) return;
+  // For full pixel data, re-take from server (stored snapshot doesn't have flat arrays)
+  // We'll show meta only; for pixel hover we need the temp_flat
+  // So fetch a special re-read endpoint… or just show the static PNG with meta
+  document.getElementById('snap-panel').style.display='block';
+  showSnapshot({
+    name,
+    meta: data,
+    png_url: `/snapshots/${name}_preview.png`,
+    npz_url: `/snapshots/${name}.npz`,
+    temp_flat: null,
+    dist_flat: null,
+  });
+}
+
+async function setOutdoorTemp(){
+  const val = parseFloat(document.getElementById('t-outdoor-input').value);
+  if(isNaN(val)) return;
+  const r = await apiFetch('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t_outdoor_c:val})});
+  const el = document.getElementById('t-outdoor-status');
+  el.textContent = r ? `✓ ${r.t_outdoor_c}°C` : 'ошибка';
+}
+
+async function toggleAuto(){
+  await apiFetch('/auto',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:autoOn?'stop':'start',interval:5})});
+  await pollStatus();
+}
+
+async function clearSnapshots(){
+  if(!confirm('Удалить все снимки?')) return;
+  const r = await apiFetch('/snapshots/clear',{method:'POST'});
+  if(r) { alert(`Удалено: ${r.deleted} файлов`); refreshSnapList(); }
+}
+
+function clearHistory(){
+  historyRows=[];
+  cData.labels=[]; cData.temp=[]; cData.u10=[];
+  document.getElementById('hist-body').innerHTML='';
+  drawChart();
+}
+
+async function loadHistory(){
+  const resp=await apiFetch('/history?n=100');
+  if(!resp||!resp.measurements) return;
+  historyRows=resp.measurements; renderTable();
+  const sl=historyRows.slice(-MAX_PTS);
+  cData.labels=[]; cData.temp=[]; cData.u10=[];
+  sl.forEach(r=>{ cData.labels.push((r.timestamp||'').substring(11,19)); cData.temp.push(r.mean_temp||0); cData.u10.push((r.u_value||0)*10); });
+  drawChart();
+}
+
+// ================================================================
+// Init
+// ================================================================
+window.addEventListener('load', async()=>{
+  resizeChart(); window.addEventListener('resize', resizeChart);
+  bindSnapHover();
+  await loadHistory();
+  await pollStatus();
+  await pollLive();
+  refreshSnapList();
+  setInterval(pollLive,   2000);
+  setInterval(pollStatus, 3000);
+  setInterval(()=>{ apiFetch('/history?n=200').then(r=>{ if(r?.measurements){historyRows=r.measurements;renderTable();}}); }, 10000);
+});
+</script>
+</body>
+</html>

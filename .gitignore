@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+snapshots/
+*.pyc
+*.npz
+*.bin
+*.bin.meta
+probe_debug*
+probe_ismanual0*
+thermal_probe*
+iLC212R_LinuxSDK_*/
