@@ -138,7 +138,7 @@ def enrich_snap(snap: dict) -> dict:
         px_h = 2 * math.tan(math.radians(19.0) / 2) / HEIGHT
         d_m = dist_matrix / 1000.0
         area_px = (d_m * px_w) * (d_m * px_h)
-        flux_px = (20.0 - temp_matrix) / 0.13
+        flux_px = (t_air_in - temp_matrix) / 0.13
         snap["heat_loss_w"] = round(float((flux_px * area_px).sum()), 2)
         snap["area_m2"]     = round(float(area_px.sum()), 4)
     return snap
