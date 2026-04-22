@@ -10,12 +10,20 @@ import ctypes
 import json
 import math
 import os
+import sys
 import threading
 import time
 from datetime import datetime
-from typing import Optional, Tuple
+from typing import Optional
 
 import numpy as np
+
+# UTF-8 stdout для совместимости с Windows-консолью (cp1251/866).
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 # --- Константы ---
 WIDTH, HEIGHT = 256, 192

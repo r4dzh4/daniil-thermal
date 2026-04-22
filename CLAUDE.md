@@ -62,15 +62,29 @@ SDK temperatures drift to ~55°C after warmup — unusable. Use YUV Y-channel (U
 
 UART `/dev/ttyUSB0` at 921600 baud. Header `0x57 0x00 0xFF`, 16-byte packets, distance at bytes [8..9] uint16 LE. Use median of 7 readings.
 
-## Energy audit calculation (СНиП 23-02-2003)
+## Energy audit calculation (СНиП 23-02-2003 / СП 50.13330.2020)
 
-See `report_generator.py` for full implementation:
-- R₀ from surface temperature: `q = (t_air_in - t_surface) / Rsi`, `R₀ = (t_surface - t_outdoor) / q`
-- Annual losses via ГСОП: `Q = n * (F/R₀) * ГСОП * 24` [Wh/year], ГСОП=4943.4 for Moscow
-- R_req = 3.13 м²К/Вт for Moscow residential walls
-- Q_conv = α_ext * F * (T_outer - T_outdoor), Q_rad = σ*ε*F*(T_outer⁴ - T_outdoor⁴)
+After CTO review (April 2026) методика упрощена, детали в `report_generator.py`:
 
-T_OUTDOOR_C must be set to **actual current outdoor temperature** via POST /settings before measurements.
+**Используемые формулы:**
+- R₀_оценка от T стены: `q = (T_in - T_surface)/Rsi`, `R₀ = (T_surface - T_out)/q`
+- Если `|T_in − T_out| < 10°C` — R₀ из справочника по типу конструкции (`CONSTRUCTION_TYPES`)
+- Мгновенный поток: `Q = n · (T_in − T_out) · F / R₀` [Вт]
+- Годовой через ГСОП: `Q_year = n · F · GSOP_Ch / R₀` [Вт·ч/год], GSOP=4943.4 °С·сут
+
+**Удалены (нельзя определить из термокартинки):**
+- Qл = σ·ε·F·(T⁴−T⁴) — излучение, не относится к теплопотерям через конструкцию
+- R₀ через Σ(δ/λ) — нет способа узнать состав стены
+- Коэф. теплотехнической однородности r — справочный параметр проектировщика
+
+**CONSTRUCTION_TYPES** (`report_generator.py`): wall / window / roof / floor_cold.
+Каждый задаёт `R0_ref`, `R_req`, `n`. Выбирается в UI и через POST /settings.
+
+**FOV тепловизора** (не дальномера!): по умолчанию `25°×19°` (объектив 6.8мм
+у Guide iLC212R). Настраивается через POST /settings `hfov_deg`/`vfov_deg`.
+Если в компании объектив 2.3мм — выставить `56°×42°`.
+
+T_OUTDOOR_C и construction_type задаются через POST /settings ДО снимков.
 
 ## API endpoints
 
@@ -80,4 +94,24 @@ T_OUTDOOR_C must be set to **actual current outdoor temperature** via POST /sett
 - `GET /snapshot/<name>/data` — returns temp_flat + dist_flat for saved snapshot
 - `GET /snapshots` — list saved snapshots
 - `GET /report/<snap_name>` — generate HTML energy audit report
-- `POST /settings {"t_outdoor_c": X}` — set outdoor temperature
+- `GET|POST /settings` — `{t_outdoor_c, construction_type, hfov_deg, vfov_deg}`
+- `POST /snapshots/clear` — delete all snapshots
+- `GET|POST /auto` — periodic capture on/off
+
+## Tests
+
+`python -m unittest discover -s tests` — 34 tests (area geometry, methodology, API).
+A3 ruler test (`test_area.py::TestA3PaperRulerTest`) — регрессия «FOV дальномера».
+
+## Principle
+- Think Before Coding. Wrong assumptions, hidden confusion, missing tradeoffs
+- Simplicity First. Overcomplication, bloated abstractions
+- Surgical Changes. Orthogonal edits, touching code you shouldn't
+- Goal-Driven Execution. Leverage through tests-first, verifiable success criteria
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+- Don't use embedded imports or functions
+- USE SOLID principle
+- Use TDD principle of developing
+- Clean unused code

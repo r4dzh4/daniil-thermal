@@ -208,7 +208,7 @@
 
     <div class="panel-title" style="margin-top:14px">Датчики</div>
     <div class="sensors-row" style="grid-template-columns:repeat(2,1fr)">
-      <div class="sensor-chip"><span class="s-label">Воздух (mock)</span><span class="s-val" id="s-air">--°C</span></div>
+      <div class="sensor-chip"><span class="s-label">Воздух (BME280)</span><span class="s-val" id="s-air">--°C</span></div>
       <div class="sensor-chip"><span class="s-label">Расстояние (TOF)</span><span class="s-val" id="s-dist">-- м</span></div>
       <div class="sensor-chip" style="grid-column:span 2">
         <span class="s-label">Уличная температура сейчас (для R/U и отчёта)</span>
@@ -217,6 +217,23 @@
           <span style="color:var(--muted)">°C</span>
           <button onclick="setOutdoorTemp()" style="padding:4px 10px;font-size:12px">Применить</button>
           <span id="t-outdoor-status" style="color:var(--muted);font-size:11px"></span>
+        </div>
+      </div>
+      <div class="sensor-chip" style="grid-column:span 2">
+        <span class="s-label">Тип конструкции (задаёт R₀_ref и R_req для расчёта)</span>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+          <select id="ctype-select" onchange="setConstructionType()" style="flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:4px 8px;font-size:13px"></select>
+          <span id="ctype-status" style="color:var(--muted);font-size:11px"></span>
+        </div>
+      </div>
+      <div class="sensor-chip" style="grid-column:span 2">
+        <span class="s-label">FOV тепловизора (ГОРИЗ × ВЕРТ, градусы) — из datasheet объектива</span>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+          <input id="hfov-input" type="number" step="1" min="1" max="180" style="width:60px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:4px 8px;font-size:13px">
+          <span style="color:var(--muted)">×</span>
+          <input id="vfov-input" type="number" step="1" min="1" max="180" style="width:60px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:4px 8px;font-size:13px">
+          <button onclick="setFov()" style="padding:4px 10px;font-size:12px">Сохранить FOV</button>
+          <span id="fov-status" style="color:var(--muted);font-size:11px"></span>
         </div>
       </div>
     </div>
@@ -382,23 +399,30 @@ function renderHeatmap(flat, minT, maxT, isYuv){
 })();
 
 // ================================================================
-// Per-pixel distance computation (flat wall model)
+// Per-pixel distance computation (flat wall model).
+// FOV берём из /settings — это FOV ТЕПЛОВИЗОРА, не дальномера.
 // ================================================================
-const HFOV = 25 * Math.PI / 180;
-const VFOV = 19 * Math.PI / 180;
+let HFOV_RAD = 25 * Math.PI / 180;
+let VFOV_RAD = 19 * Math.PI / 180;
 let _lastDistForDist = -9999;
 let currentDistFlat  = null;
 let currentFrameFlat = null;
 
+function setFovRad(hfovDeg, vfovDeg){
+  HFOV_RAD = hfovDeg * Math.PI / 180;
+  VFOV_RAD = vfovDeg * Math.PI / 180;
+  _lastDistForDist = -9999; // force recalc
+}
+
 function ensureDistFlat(centerMm) {
-  if (Math.abs(centerMm - _lastDistForDist) < 5) return; // no recalc if <5mm change
+  if (Math.abs(centerMm - _lastDistForDist) < 5) return;
   _lastDistForDist = centerMm;
   const arr = new Float32Array(256*192);
   for (let y = 0; y < 192; y++) {
-    const tY = (y/191 - 0.5) * VFOV;
+    const tY = (y/191 - 0.5) * VFOV_RAD;
     const cosY = Math.cos(tY);
     for (let x = 0; x < 256; x++) {
-      const tX = (x/255 - 0.5) * HFOV;
+      const tX = (x/255 - 0.5) * HFOV_RAD;
       arr[y*256+x] = centerMm / (Math.cos(tX) * cosY);
     }
   }
@@ -728,34 +752,33 @@ async function refreshSnapList(){
   grid.innerHTML=list.map(s=>{
     const m=s.meta||{};
     const ts=(m.timestamp||s.name||'').substring(0,19).replace('T',' ');
+    const label = m.construction_label ? ` · ${m.construction_label}` : '';
+    const rub = m.rub_year !== undefined ? `${Math.round(m.rub_year).toLocaleString('ru')} ₽/год` : '--';
     return `<div class="snap-card" onclick="loadSnap('${s.name}')">
       <img src="${s.png_url}?_=${Date.now()}" alt="snap" loading="lazy">
       <div class="snap-meta">
-        <b>${ts}</b><br>
+        <b>${ts}</b>${label}<br>
         T: ${fmt(m.temp_min)}..${fmt(m.temp_max)} °C<br>
-        dist: ${m.center_dist_mm||'--'} мм &nbsp;
-        U≈${m.temp_mean!==undefined?fmt(calcU(m.temp_mean,m.air_temp_c||0)):'--'} Вт/м²К
+        dist: ${m.center_dist_mm||'--'} мм &nbsp;·&nbsp; S: ${fmt(m.wall_area_m2)} м²<br>
+        Потери: ${rub}
       </div>
     </div>`;
   }).join('');
 }
 
-function calcU(tSurf, tOut){ const q=(20-tSurf)/0.13; return Math.max(0,q/(20-tOut+30)).toFixed(2); }
-
 async function loadSnap(name){
-  const data=await apiFetch(`/snapshots/${name}_meta.json`);
+  const data = await apiFetch(`/snapshots/${name}_meta.json`);
   if(!data) return;
-  // For full pixel data, re-take from server (stored snapshot doesn't have flat arrays)
-  // We'll show meta only; for pixel hover we need the temp_flat
-  // So fetch a special re-read endpoint… or just show the static PNG with meta
   document.getElementById('snap-panel').style.display='block';
+  // Загрузим массивы пикселей для hover (temp_flat + dist_flat)
+  const pix = await apiFetch(`/snapshot/${name}/data`);
   showSnapshot({
     name,
     meta: data,
-    png_url: `/snapshots/${name}_preview.png`,
-    npz_url: `/snapshots/${name}.npz`,
-    temp_flat: null,
-    dist_flat: null,
+    png_url:   `/snapshots/${name}_preview.png`,
+    npz_url:   `/snapshots/${name}.npz`,
+    temp_flat: pix ? pix.temp_flat : null,
+    dist_flat: pix ? pix.dist_flat : null,
   });
 }
 
@@ -765,6 +788,52 @@ async function setOutdoorTemp(){
   const r = await apiFetch('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t_outdoor_c:val})});
   const el = document.getElementById('t-outdoor-status');
   el.textContent = r ? `✓ ${r.t_outdoor_c}°C` : 'ошибка';
+}
+
+async function setConstructionType(){
+  const val = document.getElementById('ctype-select').value;
+  if(!val) return;
+  const r = await apiFetch('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({construction_type:val})});
+  const el = document.getElementById('ctype-status');
+  el.textContent = r ? `✓ ${val}` : 'ошибка';
+}
+
+async function setFov(){
+  const h = parseFloat(document.getElementById('hfov-input').value);
+  const v = parseFloat(document.getElementById('vfov-input').value);
+  if(isNaN(h) || isNaN(v) || h<1 || v<1 || h>180 || v>180){
+    document.getElementById('fov-status').textContent = 'диапазон 1–180°';
+    return;
+  }
+  const r = await apiFetch('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hfov_deg:h, vfov_deg:v})});
+  if(r){
+    setFovRad(r.hfov_deg, r.vfov_deg);
+    document.getElementById('fov-status').textContent = `✓ ${r.hfov_deg}°×${r.vfov_deg}°`;
+  } else {
+    document.getElementById('fov-status').textContent = 'ошибка';
+  }
+}
+
+async function loadSettings(){
+  const s = await apiFetch('/settings');
+  if(!s) return;
+  // Fill outdoor temp
+  document.getElementById('t-outdoor-input').value = s.t_outdoor_c;
+  // Fill construction types select
+  const sel = document.getElementById('ctype-select');
+  sel.innerHTML = '';
+  const types = s.construction_types || {};
+  for(const k in types){
+    const opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = types[k];
+    if(k === s.construction_type) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  // Fill FOV
+  document.getElementById('hfov-input').value = s.hfov_deg;
+  document.getElementById('vfov-input').value = s.vfov_deg;
+  setFovRad(s.hfov_deg, s.vfov_deg);
 }
 
 async function toggleAuto(){
@@ -802,6 +871,7 @@ async function loadHistory(){
 window.addEventListener('load', async()=>{
   resizeChart(); window.addEventListener('resize', resizeChart);
   bindSnapHover();
+  await loadSettings();
   await loadHistory();
   await pollStatus();
   await pollLive();

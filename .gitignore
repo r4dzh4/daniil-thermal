@@ -1,6 +1,7 @@
 venv/
 __pycache__/
 snapshots/
+tests/_snap_tmp/
 *.pyc
 *.npz
 *.bin
